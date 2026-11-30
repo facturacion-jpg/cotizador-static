@@ -130,6 +130,7 @@
           <h2>Operaciones</h2>
           <div class="actions">
             <button id="btnAdd" type="button" class="secondary">+ Agregar operación</button>
+            <button id="btnNewCatalogOp" type="button" class="secondary" title="Crear una operación nueva en el catálogo">+ Nueva operación (catálogo)</button>
             <button id="btnCalculate" type="button" class="primary">Calcular</button>
             <button id="btnSave" type="button" class="success">Guardar cotización</button>
             <button id="btnClear" type="button" class="ghost">Limpiar</button>
@@ -272,6 +273,49 @@
 
   <div id="toast" class="toast" hidden></div>
   <div id="operationMenu" class="op-menu" role="listbox" hidden></div>
+
+  <dialog id="newOpDialog" class="modal-dialog" aria-labelledby="newOpTitle">
+    <form id="newOpForm" class="modal-form">
+      <div class="modal-head">
+        <h3 id="newOpTitle">Nueva operación del catálogo</h3>
+        <button type="button" class="ghost" id="btnCloseNewOp" aria-label="Cerrar">×</button>
+      </div>
+      <p class="hint">Se agrega al catálogo y queda disponible en el buscador de operaciones. Las operaciones creadas aquí se conservan aunque vuelvas a importar el Excel.</p>
+      <div class="form-row">
+        <label>Nombre *
+          <input id="newOpName" type="text" required maxlength="120" placeholder="Ej. Sesgar manga" />
+        </label>
+        <label>Bloque *
+          <select id="newOpBlock" required>
+            <option value="">Seleccione…</option>
+            <option value="Confección">Confección</option>
+            <option value="Terminación">Terminación</option>
+            <option value="Empaque">Empaque</option>
+          </select>
+        </label>
+        <label>Tiempo base (s) *
+          <input id="newOpSec" type="number" min="0.01" step="0.01" required placeholder="Ej. 45" />
+        </label>
+        <label>Factor SAM
+          <input id="newOpFactor" type="number" min="0.01" step="0.01" value="1.15" />
+        </label>
+        <label>ID (opcional)
+          <input id="newOpId" type="text" placeholder="Se genera automáticamente" />
+        </label>
+        <label>Familia (opcional)
+          <input id="newOpFamily" type="text" placeholder="Ej. Sesgos y bordes" />
+        </label>
+        <label>Máquina (opcional)
+          <input id="newOpMachine" type="text" placeholder="Ej. Recubridora" />
+        </label>
+      </div>
+      <div id="newOpError" class="error-box" hidden></div>
+      <div class="actions modal-actions">
+        <button type="button" class="ghost" id="btnCancelNewOp">Cancelar</button>
+        <button type="submit" class="success">Crear y usar</button>
+      </div>
+    </form>
+  </dialog>
 
   <footer class="app-footer">Cotizador de Muestras · v<span id="appVersion">…</span></footer>
 

@@ -22,38 +22,21 @@
   }
 
   function rateForBlock(block, params) {
-    if (isBlock(block, 'Confección')) return Number(params.costPerMinConf);
     if (isBlock(block, 'Terminación')) return Number(params.costPerMinFinish);
-    if (isBlock(block, 'Empaque')) {
-      const pack = Number(params.costPerMinPack);
-      return Number.isFinite(pack) && pack > 0 ? pack : Number(params.costPerMinFinish);
-    }
+    if (isBlock(block, 'Empaque')) return Number(params.costPerMinFinish);
     return Number(params.costPerMinConf);
   }
 
   function validateParams(params) {
     const checks = [
-      ['suplemento', params.supplementPct, 0, 1],
       ['utilidad objetivo', params.profitPct, 0, 0.99],
-      ['factor de complejidad', params.complexityFactor, 1, 3],
       ['valor minuto confeccion', params.costPerMinConf, 0.0001, Infinity],
-      ['valor minuto terminacion', params.costPerMinFinish, 0.0001, Infinity],
-      ['dias habiles por mes', params.workDays, 1, 31],
-      ['horas por jornada', params.hoursPerDay, 0.5, 24],
-      ['eficiencia', params.efficiency, 0.05, 1]
+      ['valor minuto terminacion', params.costPerMinFinish, 0.0001, Infinity]
     ];
     for (const [label, value, min, max] of checks) {
       const n = Number(value);
       if (!Number.isFinite(n) || n < min || n > max) {
         throw new Error(`Parámetro inválido: ${label} (${value})`);
-      }
-    }
-    // El costo de empaque es opcional: vacío o null significa "sin costo".
-    const pack = params.costPerMinPack;
-    if (pack !== null && pack !== undefined && pack !== '') {
-      const n = Number(pack);
-      if (!Number.isFinite(n) || n < 0) {
-        throw new Error(`Parámetro inválido: costo empaque (${pack})`);
       }
     }
     return true;
@@ -100,7 +83,15 @@
 
     const resolved = resolveBaseSeconds(op, line);
     const normalMin = resolved.seconds * quantity / 60;
-    const samMin = normalMin * (1 + Number(params.supplementPct)) * Number(params.complexityFactor);
+    // El catálogo ya trae el suplemento aplicado en samBaseMin. Se usa esa
+    // proporción para no depender de parámetros globales eliminados.
+    const samBase = Number(op.samBaseMin);
+    const opNormal = Number(op.normalMin);
+    const hist = Number(op.historicalSupplement);
+    const samFactor = Number.isFinite(samBase) && Number.isFinite(opNormal) && opNormal > 0
+      ? samBase / opNormal
+      : (Number.isFinite(hist) && hist >= 0 ? 1 + hist : 1);
+    const samMin = normalMin * (Number.isFinite(samFactor) && samFactor > 0 ? samFactor : 1);
     const rate = rateForBlock(op.block, params);
     const cost = samMin * rate;
 
@@ -108,10 +99,7 @@
     if (norm(op.reliability) === 'baja') warnings.push('Confiabilidad baja: requiere medición');
     if (Number(op.cv) > 0.5) warnings.push('Dispersión alta (CV > 0,5)');
     if (!(Number(op.validatedSec) > 0)) warnings.push('Tiempo sin validar (usa mediana histórica)');
-    if (op.historicalSupplement != null &&
-        Math.abs(Number(op.historicalSupplement) - Number(params.supplementPct)) > 0.01) {
-      warnings.push('Suplemento histórico distinto del actual');
-    }
+    // El suplemento global ya no existe; se conservan las demás advertencias.
 
     return {
       operation: op.name,
@@ -154,7 +142,6 @@
     const samTotal = calculated.reduce((acc, l) => acc + l.samMin, 0);
     const costoTransformacion = calculated.reduce((acc, l) => acc + l.cost, 0);
     const precioSugerido = costoTransformacion / (1 - Number(params.profitPct));
-    const minutosProductivosMes = Number(params.workDays) * Number(params.hoursPerDay) * 60 * Number(params.efficiency);
 
     return {
       lines: calculated,
@@ -167,10 +154,7 @@
         samTotal,
         costoTransformacion,
         precioSugerido,
-        suplemento: Number(params.supplementPct),
-        utilidad: Number(params.profitPct),
-        complejidad: Number(params.complexityFactor),
-        minutosProductivosMes: Number.isFinite(minutosProductivosMes) ? minutosProductivosMes : null
+        utilidad: Number(params.profitPct)
       },
       reference: opts.reference || null
     };

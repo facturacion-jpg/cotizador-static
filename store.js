@@ -44,7 +44,7 @@
     if (payload.catalog && typeof payload.catalog === 'object') { catalog = payload.catalog; write(LS_CATALOG, catalog); }
     if (Array.isArray(payload.references)) { refs = payload.references; write(LS_REFS, refs); }
     else if (payload.catalog && Array.isArray(payload.catalog.references)) { refs = payload.catalog.references; write(LS_REFS, refs); }
-    if (payload.parameters && typeof payload.parameters === 'object') { params = { ...params, ...payload.parameters }; write(LS_PARAMS, params); }
+    if (payload.parameters && typeof payload.parameters === 'object') { params = normalizeParams({ ...params, ...payload.parameters }); write(LS_PARAMS, params); }
     if (Array.isArray(payload.quotes)) { quotes = payload.quotes; write(LS_QUOTES, quotes); }
     return true;
   }
@@ -91,13 +91,28 @@
     return 'q_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 10);
   }
 
+  const PARAM_KEYS = ['profitPct', 'costPerMinConf', 'costPerMinFinish'];
+  const PARAM_DEFAULTS = { profitPct: 0.1, costPerMinConf: 625, costPerMinFinish: 625 };
+
+  function normalizeParams(p) {
+    const src = p && typeof p === 'object' ? p : {};
+    const out = {};
+    PARAM_KEYS.forEach((key) => {
+      const fromCatalog = catalog && catalog.parameters ? catalog.parameters[key] : undefined;
+      const value = src[key] != null ? src[key] : (fromCatalog != null ? fromCatalog : PARAM_DEFAULTS[key]);
+      out[key] = value;
+    });
+    return out;
+  }
+
   async function init() {
     const base = await fetch('./catalog.json').then((r) => r.json());
     const storedCatalog = read(LS_CATALOG, null);
     const storedRefs = read(LS_REFS, null);
     catalog = storedCatalog && Array.isArray(storedCatalog.operations) ? storedCatalog : base;
     refs = storedRefs && Array.isArray(storedRefs) ? storedRefs : (catalog.references || base.references || []);
-    params = read(LS_PARAMS, null) || catalog.parameters || base.parameters;
+    params = normalizeParams(read(LS_PARAMS, null) || catalog.parameters || base.parameters);
+    write(LS_PARAMS, params);
     quotes = read(LS_QUOTES, []);
     await pullRemote(); // si Supabase está configurado, usa estado compartido
     return bootstrap();
@@ -172,7 +187,7 @@
 
   function putParameters(p) {
     engine.validateParams(p);
-    params = { ...p };
+    params = normalizeParams(p);
     write(LS_PARAMS, params);
     pushRemoteSoon();
     return currentParameters();
@@ -238,7 +253,7 @@
       write(LS_REFS, refs);
     }
     if (payload.parameters && typeof payload.parameters === 'object') {
-      params = { ...params, ...payload.parameters };
+      params = normalizeParams({ ...params, ...payload.parameters });
       write(LS_PARAMS, params);
     }
     if (Array.isArray(payload.quotes)) {
@@ -256,7 +271,7 @@
     get quotes() { return quotes; },
     get catalog() { return catalog; },
     get refs() { return refs; },
-    setCatalog(c) { catalog = c; write(LS_CATALOG, c); refs = c.references || refs; write(LS_REFS, refs); params = c.parameters || params; write(LS_PARAMS, params); pushRemoteSoon(); },
+    setCatalog(c) { catalog = c; write(LS_CATALOG, c); refs = c.references || refs; write(LS_REFS, refs); params = normalizeParams(c.parameters || params); write(LS_PARAMS, params); pushRemoteSoon(); },
     setQuotes(q) { quotes = q; write(LS_QUOTES, quotes); pushRemoteSoon(); }
   };
 })();

@@ -14,14 +14,9 @@
     }
   },
   "parameters": {
-    "supplementPct": 0.15,
-    "costPerMinConf": 625,
-    "costPerMinFinish": 625,
     "profitPct": 0.1,
-    "complexityFactor": 1.08,
-    "workDays": 21,
-    "hoursPerDay": 8.4,
-    "efficiency": 0.85
+    "costPerMinConf": 625,
+    "costPerMinFinish": 625
   },
   "operations": [
     {

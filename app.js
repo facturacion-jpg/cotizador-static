@@ -24,15 +24,9 @@ const state = {
 };
 
 const PARAM_DEFS = [
-  { key: 'supplementPct', label: 'Suplemento (%)', pct: true, step: '0.1' },
-  { key: 'costPerMinConf', label: 'Valor minuto confeccion', step: '0.01' },
-  { key: 'costPerMinFinish', label: 'Valor minuto terminacion', step: '0.01' },
-  { key: 'costPerMinPack', label: 'Costo empaque ($/min, opcional)', step: '0.01' },
-  { key: 'complexityFactor', label: 'Factor de complejidad', step: '0.01' },
   { key: 'profitPct', label: 'Utilidad objetivo (%)', pct: true, step: '0.1' },
-  { key: 'workDays', label: 'Días hábiles por mes', step: '1' },
-  { key: 'hoursPerDay', label: 'Horas por jornada', step: '0.1' },
-  { key: 'efficiency', label: 'Eficiencia (%)', pct: true, step: '0.1' }
+  { key: 'costPerMinConf', label: 'Valor minuto confeccion', step: '0.01' },
+  { key: 'costPerMinFinish', label: 'Valor minuto terminacion', step: '0.01' }
 ];
 
 function escapeHtml(value) {
@@ -201,8 +195,7 @@ async function generateLocalExcel(ids, opts) {
 
   const cotAoa = [[
     'Fecha','Referencia','Descripción','Tipo','Operaciones','SAM conf.','SAM term.+emp.','SAM total','Costo','Precio sugerido',
-    'Suplemento (%)','Valor minuto confeccion','Valor minuto terminacion','Costo empaque ($/min)','Factor complejidad','Utilidad (%)',
-    'Días hábiles/mes','Horas/jornada','Eficiencia (%)','Parámetros usados','Marca'
+    'Utilidad (%)','Valor minuto confeccion','Valor minuto terminacion','Parámetros usados','Marca'
   ]];
   const detAoa = [[
     'Fecha','Referencia','Operación','Bloque','ID','Cantidad','Base (s)','SAM (min)','Costo','Alertas','Marca'
@@ -211,22 +204,16 @@ async function generateLocalExcel(ids, opts) {
     const t = q.result?.totals || {};
     const p = q.parameters || {};
     const paramsTxt = [
-      'Suplemento ' + fmt((p.supplementPct||0)*100,2)+'%',
+      'Utilidad ' + fmt((p.profitPct||0)*100,2)+'%',
       'Valor minuto confeccion $ '+fmt(p.costPerMinConf,2)+'/min',
-      'Valor minuto terminacion $ '+fmt(p.costPerMinFinish,2)+'/min',
-      'Empaque $ '+fmt(p.costPerMinPack,2)+'/min',
-      'Complejidad '+fmt(p.complexityFactor,2),
-      'Utilidad '+fmt((p.profitPct||0)*100,2)+'%',
-      'Capacidad '+fmt(p.workDays,0)+' días × '+fmt(p.hoursPerDay,1)+' h',
-      'Eficiencia '+fmt((p.efficiency||0)*100,2)+'%'
+      'Valor minuto terminacion $ '+fmt(p.costPerMinFinish,2)+'/min'
     ].join(' | ');
     cotAoa.push([
       q.createdAt ? new Date(q.createdAt).toLocaleString('es-CO') : '—',
       q.reference||'', q.description||'', q.type||'', (q.lines||[]).length,
       Number((t.samConfeccion||0).toFixed(3)), Number((t.samTerminacionEmpaque||0).toFixed(3)), Number((t.samTotal||0).toFixed(3)),
       Number((t.costoTransformacion||0).toFixed(2)), Number((t.precioSugerido||0).toFixed(2)),
-      p.supplementPct, p.costPerMinConf, p.costPerMinFinish, p.costPerMinPack,
-      p.complexityFactor, p.profitPct, p.workDays, p.hoursPerDay, p.efficiency,
+      p.profitPct, p.costPerMinConf, p.costPerMinFinish,
       paramsTxt, q.marca || ''
     ]);
     for (const line of (q.result?.lines || q.lines || [])) {
@@ -353,6 +340,92 @@ function showError(message) {
 
 function newLine(operation) {
   return { operation: operation || '', quantity: 1, adjustedSec: '' };
+}
+
+function manualOpId() {
+  const used = new Set((state.catalog && state.catalog.operations ? state.catalog.operations : [])
+    .map((op) => String(op.id || '')));
+  let id;
+  do {
+    id = 'OP-M-' + Date.now().toString(36).toUpperCase() + '-' + Math.random().toString(36).slice(2, 5).toUpperCase();
+  } while (used.has(id));
+  return id;
+}
+
+function openNewOpDialog() {
+  const dialog = $('newOpDialog');
+  if (!dialog) return;
+  $('newOpForm').reset();
+  $('newOpError').hidden = true;
+  $('newOpError').textContent = '';
+  dialog.showModal();
+  $('newOpName').focus();
+}
+
+function showNewOpError(message) {
+  const box = $('newOpError');
+  box.textContent = message;
+  box.hidden = false;
+}
+
+function createCatalogOperation(event) {
+  event.preventDefault();
+  const name = $('newOpName').value.trim();
+  const block = $('newOpBlock').value;
+  const sec = Number($('newOpSec').value);
+  const factorRaw = $('newOpFactor').value.trim();
+  const factor = factorRaw === '' ? 1.15 : Number(factorRaw);
+  const fail = (msg) => { showNewOpError(msg); return null; };
+
+  if (!name) return fail('Escriba el nombre de la operación.');
+  const existing = state.catalog && state.catalog.operations ? state.catalog.operations : [];
+  if (existing.some((op) => normText(op.name) === normText(name))) {
+    return fail('Ya existe una operación con ese nombre.');
+  }
+  if (!['Confección', 'Terminación', 'Empaque'].includes(block)) return fail('Seleccione un bloque válido.');
+  if (!Number.isFinite(sec) || sec <= 0) return fail('El tiempo base debe ser mayor que 0.');
+  if (!Number.isFinite(factor) || factor <= 0) return fail('El factor SAM debe ser mayor que 0.');
+
+  const normalMin = sec / 60;
+  const op = {
+    id: $('newOpId').value.trim() || manualOpId(),
+    block,
+    name,
+    family: $('newOpFamily').value.trim(),
+    component: '',
+    machine: $('newOpMachine').value.trim(),
+    classification: '',
+    referenceCount: 0,
+    observationCount: 0,
+    minSec: sec,
+    p25Sec: sec,
+    medianSec: sec,
+    p75Sec: sec,
+    maxSec: sec,
+    cv: 0,
+    reliability: '',
+    validationPriority: 0,
+    validatedSec: sec,
+    baseSec: sec,
+    normalMin,
+    samBaseMin: normalMin * factor,
+    historicalSupplement: factor - 1,
+    nameVariants: 0,
+    exampleOriginalName: '',
+    custom: true
+  };
+
+  const operations = [...existing, op];
+  const updatedCatalog = { ...(state.catalog || {}), operations };
+  window.CotizadorStore.setCatalog(updatedCatalog);
+  state.catalog = updatedCatalog;
+  state.params = window.CotizadorStore.currentParameters();
+  state.operationOptions = operations;
+  $('newOpDialog').close();
+  state.lines.push(newLine(op.name));
+  recalculateLocal();
+  toast('Operación creada y agregada a la cotización');
+  return op;
 }
 
 let activeComboInput = null;
@@ -650,9 +723,7 @@ function renderParams() {
     const value = def.pct && raw != null ? Number(raw) * 100 : raw;
     return `<label>${def.label}<input type="number" step="${def.step}" data-param="${def.key}" value="${value == null ? '' : escapeHtml(value)}" /></label>`;
   }).join('');
-  const p = state.params;
-  const minutes = Number(p.workDays) * Number(p.hoursPerDay) * 60 * Number(p.efficiency);
-  $('paramInfo').textContent = `Catálogo: ${state.catalog.operations.length} operaciones · ${state.refs.length} referencias · Capacidad productiva: ${fmt(minutes, 0)} min por operario/mes.`;
+  $('paramInfo').textContent = `Catálogo: ${state.catalog.operations.length} operaciones · ${state.refs.length} referencias`;
 }
 
 function renderImportInfo(data) {
@@ -736,9 +807,13 @@ function parseCatalogoDesdeExcel(file) {
     const pct = (v) => { if (v==null) return null; const t=String(v).trim(); if(!t) return null; const has=t.endsWith('%'); const n=num(has?t.slice(0,-1):t); return n==null?null:(has?n/100:n); };
 
     const pSheet = byName('Parametros');
-    const pKeys = ['supplementPct','costPerMinConf','costPerMinFinish','profitPct','complexityFactor','workDays','hoursPerDay','efficiency'];
+    const pMap = [
+      ['costPerMinConf', 3],
+      ['costPerMinFinish', 4],
+      ['profitPct', 5]
+    ];
     const parameters = {};
-    pKeys.forEach((k,i) => { const v = num(val(pSheet, i+2, 2)); if (v !== null) parameters[k] = v; });
+    pMap.forEach(([key, fila]) => { const v = num(val(pSheet, fila, 2)); if (v !== null) parameters[key] = v; });
     if (!Object.keys(parameters).length) throw new Error('No se encontraron parámetros en la hoja "Parametros".');
 
     const operations = [];
@@ -768,6 +843,15 @@ function parseCatalogoDesdeExcel(file) {
         supplementPct:pct(fila[7]), observation:txt(fila[8]), profitPct:pct(fila[9]),
         marca: hasMarca ? txt(val(rSheet, idx+2, 11)) : ''
       });
+    });
+
+    // Las operaciones creadas manualmente se conservan al reimportar el Excel.
+    const previousCustom = state.catalog && Array.isArray(state.catalog.operations)
+      ? state.catalog.operations.filter((op) => op && op.custom === true)
+      : [];
+    const knownNames = new Set(operations.map((op) => normText(op.name)));
+    previousCustom.forEach((op) => {
+      if (!knownNames.has(normText(op.name))) operations.push(op);
     });
 
     if (!operations.length) throw new Error('No se encontraron operaciones en "Base_operaciones".');
@@ -1135,6 +1219,10 @@ function bindEvents() {
   document.querySelectorAll('.tab').forEach((btn) => btn.addEventListener('click', () => switchTab(btn.dataset.tab)));
 
   $('btnAdd').addEventListener('click', () => { state.lines.push(newLine()); recalculateLocal(); });
+  $('btnNewCatalogOp').addEventListener('click', openNewOpDialog);
+  $('btnCloseNewOp').addEventListener('click', () => $('newOpDialog').close());
+  $('btnCancelNewOp').addEventListener('click', () => $('newOpDialog').close());
+  $('newOpForm').addEventListener('submit', createCatalogOperation);
   $('btnClear').addEventListener('click', () => {
     if (!confirm('¿Limpiar la cotización actual?')) return;
     state.lines = [newLine()];
