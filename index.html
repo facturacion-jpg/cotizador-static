@@ -131,6 +131,7 @@
           <div class="actions">
             <button id="btnAdd" type="button" class="secondary">+ Agregar operación</button>
             <button id="btnNewCatalogOp" type="button" class="secondary" title="Crear una operación nueva en el catálogo">+ Nueva operación (catálogo)</button>
+            <button id="btnManageOps" type="button" class="secondary" title="Buscar, editar o borrar operaciones del catálogo">Gestionar operaciones</button>
             <button id="btnCalculate" type="button" class="primary">Calcular</button>
             <button id="btnSave" type="button" class="success">Guardar cotización</button>
             <button id="btnClear" type="button" class="ghost">Limpiar</button>
@@ -312,9 +313,31 @@
       <div id="newOpError" class="error-box" hidden></div>
       <div class="actions modal-actions">
         <button type="button" class="ghost" id="btnCancelNewOp">Cancelar</button>
-        <button type="submit" class="success">Crear y usar</button>
+        <button type="submit" class="success"><span id="newOpSubmitText">Crear y usar</span></button>
       </div>
     </form>
+  </dialog>
+
+  <dialog id="manageOpsDialog" class="modal-dialog" aria-labelledby="manageOpsTitle">
+    <div class="modal-form">
+      <div class="modal-head">
+        <h3 id="manageOpsTitle">Gestionar operaciones del catálogo</h3>
+        <button type="button" class="ghost" id="btnCloseManageOps" aria-label="Cerrar">×</button>
+      </div>
+      <p class="hint">Busca por nombre, ID, bloque, familia o máquina. Puedes editar o borrar cualquier operación; los cambios se guardan en el catálogo.</p>
+      <div class="form-row manage-toolbar">
+        <label>Buscar
+          <input id="manageOpsSearch" type="text" placeholder="Ej. sesgar, OP-0442, Terminación…" />
+        </label>
+        <label class="check-inline"><input id="manageOpsOnlyCustom" type="checkbox" /> Solo manuales</label>
+        <button type="button" class="secondary" id="btnManageNewOp">+ Nueva</button>
+      </div>
+      <div id="manageOpsCount" class="info-box"></div>
+      <div id="manageOpsList" class="op-manage-list"></div>
+      <div class="actions modal-actions">
+        <button type="button" class="ghost" id="btnCloseManageOps2">Cerrar</button>
+      </div>
+    </div>
   </dialog>
 
   <footer class="app-footer">Cotizador de Muestras · v<span id="appVersion">…</span></footer>

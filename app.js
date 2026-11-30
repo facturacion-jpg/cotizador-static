@@ -352,10 +352,43 @@ function manualOpId() {
   return id;
 }
 
-function openNewOpDialog() {
+let editingOpId = null;
+let pendingOpTargetIdx = null;
+
+function opKey(op) {
+  return op && op.id ? String(op.id) : 'name:' + normText(op && op.name);
+}
+
+function findCatalogOp(key) {
+  const ops = state.catalog && state.catalog.operations ? state.catalog.operations : [];
+  return ops.find((op) => opKey(op) === key) || null;
+}
+
+function openNewOpDialog(prefillName, op, targetIdx) {
   const dialog = $('newOpDialog');
   if (!dialog) return;
   $('newOpForm').reset();
+  editingOpId = op ? opKey(op) : null;
+  pendingOpTargetIdx = !op && Number.isInteger(targetIdx) ? targetIdx : null;
+  $('newOpTitle').textContent = op ? 'Editar operación del catálogo' : 'Nueva operación del catálogo';
+  $('newOpSubmitText').textContent = op ? 'Guardar cambios' : 'Crear y usar';
+  if (op) {
+    const normal = Number(op.normalMin);
+    const samBase = Number(op.samBaseMin);
+    const hist = Number(op.historicalSupplement);
+    const factor = Number.isFinite(normal) && normal > 0 && Number.isFinite(samBase)
+      ? samBase / normal
+      : 1 + (Number.isFinite(hist) ? hist : 0);
+    $('newOpName').value = op.name || '';
+    $('newOpBlock').value = op.block || '';
+    $('newOpSec').value = op.baseSec != null ? op.baseSec : (op.validatedSec != null ? op.validatedSec : '');
+    $('newOpFactor').value = String(Number.isFinite(factor) && factor > 0 ? factor : 1.15);
+    $('newOpId').value = op.id || '';
+    $('newOpFamily').value = op.family || '';
+    $('newOpMachine').value = op.machine || '';
+  } else if (prefillName) {
+    $('newOpName').value = prefillName;
+  }
   $('newOpError').hidden = true;
   $('newOpError').textContent = '';
   dialog.showModal();
@@ -366,6 +399,16 @@ function showNewOpError(message) {
   const box = $('newOpError');
   box.textContent = message;
   box.hidden = false;
+}
+
+function persistCatalogOperations(operations, extra) {
+  const catalog = { ...(state.catalog || {}), ...(extra || {}), operations };
+  window.CotizadorStore.setCatalog(catalog);
+  state.catalog = catalog;
+  state.params = window.CotizadorStore.currentParameters();
+  state.operationOptions = operations;
+  renderManagedOps();
+  return catalog;
 }
 
 function createCatalogOperation(event) {
@@ -379,53 +422,137 @@ function createCatalogOperation(event) {
 
   if (!name) return fail('Escriba el nombre de la operación.');
   const existing = state.catalog && state.catalog.operations ? state.catalog.operations : [];
-  if (existing.some((op) => normText(op.name) === normText(name))) {
+  const editing = editingOpId ? findCatalogOp(editingOpId) : null;
+  if (editingOpId && !editing) return fail('La operación ya no existe en el catálogo.');
+  if (existing.some((op) => normText(op.name) === normText(name) && opKey(op) !== editingOpId)) {
     return fail('Ya existe una operación con ese nombre.');
   }
   if (!['Confección', 'Terminación', 'Empaque'].includes(block)) return fail('Seleccione un bloque válido.');
   if (!Number.isFinite(sec) || sec <= 0) return fail('El tiempo base debe ser mayor que 0.');
   if (!Number.isFinite(factor) || factor <= 0) return fail('El factor SAM debe ser mayor que 0.');
 
+  const finalId = $('newOpId').value.trim() || (editing ? editing.id : manualOpId());
   const normalMin = sec / 60;
-  const op = {
-    id: $('newOpId').value.trim() || manualOpId(),
-    block,
+  const changes = {
+    id: finalId,
     name,
+    block,
     family: $('newOpFamily').value.trim(),
-    component: '',
     machine: $('newOpMachine').value.trim(),
-    classification: '',
-    referenceCount: 0,
-    observationCount: 0,
     minSec: sec,
     p25Sec: sec,
     medianSec: sec,
     p75Sec: sec,
     maxSec: sec,
-    cv: 0,
-    reliability: '',
-    validationPriority: 0,
+    cv: editing ? (editing.cv || 0) : 0,
+    reliability: editing ? (editing.reliability || '') : '',
+    validationPriority: editing ? (editing.validationPriority || 0) : 0,
     validatedSec: sec,
     baseSec: sec,
     normalMin,
     samBaseMin: normalMin * factor,
     historicalSupplement: factor - 1,
-    nameVariants: 0,
-    exampleOriginalName: '',
     custom: true
   };
 
-  const operations = [...existing, op];
-  const updatedCatalog = { ...(state.catalog || {}), operations };
-  window.CotizadorStore.setCatalog(updatedCatalog);
-  state.catalog = updatedCatalog;
-  state.params = window.CotizadorStore.currentParameters();
-  state.operationOptions = operations;
+  if (editing) {
+    const removed = new Set([...(state.catalog.removedOperationKeys || [])]);
+    const nameChanged = normText(editing.name) !== normText(name);
+    const idChanged = String(editing.id || '') !== String(finalId || '');
+    if (nameChanged) removed.add(normText(editing.name));
+    if (idChanged && editing.id) removed.add(normText(editing.id));
+    const operations = existing.map((op) => opKey(op) === editingOpId ? { ...op, ...changes } : op);
+    persistCatalogOperations(operations, { removedOperationKeys: [...removed] });
+    if (nameChanged) {
+      state.lines.forEach((line) => {
+        if (normText(line.operation) === normText(editing.name)) line.operation = name;
+      });
+    }
+    $('newOpDialog').close();
+    recalculateLocal();
+    toast('Operación actualizada');
+    return editing;
+  }
+
+  const op = {
+    ...changes,
+    component: '',
+    classification: '',
+    referenceCount: 0,
+    observationCount: 0,
+    nameVariants: 0,
+    exampleOriginalName: ''
+  };
+  persistCatalogOperations([...existing, op]);
   $('newOpDialog').close();
-  state.lines.push(newLine(op.name));
+  const target = pendingOpTargetIdx != null ? state.lines[pendingOpTargetIdx] : null;
+  if (target) {
+    target.operation = op.name;
+  } else {
+    state.lines.push(newLine(op.name));
+  }
+  pendingOpTargetIdx = null;
   recalculateLocal();
-  toast('Operación creada y agregada a la cotización');
+  toast(target ? 'Operación creada y aplicada a la fila' : 'Operación creada y agregada a la cotización');
   return op;
+}
+
+function openManageOpsDialog() {
+  const dialog = $('manageOpsDialog');
+  if (!dialog) return;
+  $('manageOpsSearch').value = '';
+  $('manageOpsOnlyCustom').checked = false;
+  renderManagedOps();
+  dialog.showModal();
+  $('manageOpsSearch').focus();
+}
+
+function renderManagedOps() {
+  const list = $('manageOpsList');
+  if (!list) return;
+  const needle = normText($('manageOpsSearch').value);
+  const onlyCustom = $('manageOpsOnlyCustom').checked;
+  let ops = state.catalog && Array.isArray(state.catalog.operations) ? state.catalog.operations : [];
+  if (onlyCustom) ops = ops.filter((op) => op.custom === true);
+  if (needle) {
+    ops = ops.filter((op) => [op.name, op.id, op.block, op.family, op.machine]
+      .some((value) => normText(value).includes(needle)));
+  }
+  const shown = ops.slice(0, 120);
+  $('manageOpsCount').textContent = `${ops.length} operación(es) · mostrando ${shown.length}`;
+  list.innerHTML = shown.length
+    ? shown.map((op) => {
+        const sec = op.baseSec != null ? op.baseSec : (op.validatedSec != null ? op.validatedSec : '—');
+        const key = escapeHtml(opKey(op));
+        return `<div class="op-manage-row">
+          <div class="op-manage-main">
+            <strong>${escapeHtml(op.name)}${op.custom ? '<span class="badge-manual">Manual</span>' : ''}</strong>
+            <small>${escapeHtml(op.id || '—')} · ${escapeHtml(op.block || '—')} · ${escapeHtml(String(sec))} s${op.family ? ' · ' + escapeHtml(op.family) : ''}</small>
+          </div>
+          <div class="actions">
+            <button type="button" class="secondary" data-edit-op="${key}">Editar</button>
+            <button type="button" class="ghost" data-delete-op="${key}">Borrar</button>
+          </div>
+        </div>`;
+      }).join('')
+    : '<div class="op-empty">No hay operaciones con ese texto.</div>';
+}
+
+function deleteCatalogOperation(key) {
+  const op = findCatalogOp(key);
+  if (!op) return;
+  if (!confirm(`¿Borrar la operación "${op.name}" del catálogo?`)) return;
+  const removed = new Set([...(state.catalog.removedOperationKeys || [])]);
+  removed.add(normText(op.name));
+  if (op.id) removed.add(normText(op.id));
+  const operations = (state.catalog.operations || []).filter((item) => opKey(item) !== key);
+  persistCatalogOperations(operations, { removedOperationKeys: [...removed] });
+  let affected = 0;
+  state.lines.forEach((line) => {
+    if (normText(line.operation) === normText(op.name)) { line.operation = ''; affected++; }
+  });
+  recalculateLocal();
+  toast('Operación borrada' + (affected ? ` · quitada de ${affected} fila(s)` : ''));
 }
 
 let activeComboInput = null;
@@ -475,13 +602,21 @@ function renderOperationOptions(query) {
   const found = ops.filter((op) =>
     normText(op.name).includes(needle) || normText(op.block).includes(needle)
   );
-  const matches = found
-    .filter((op) => normText(op.name) === needle)
-    .concat(found.filter((op) => normText(op.name) !== needle));
-  const shown = matches.slice(0, 80);
+  let matches;
+  if (!needle) {
+    matches = [...found.filter((op) => op.custom === true), ...found.filter((op) => op.custom !== true)];
+  } else {
+    matches = found
+      .filter((op) => normText(op.name) === needle)
+      .concat(found.filter((op) => normText(op.name) !== needle));
+  }
+  const shown = matches.slice(0, 120);
 
   if (!shown.length) {
-    menu.innerHTML = '<div class="op-empty">No hay operaciones con ese texto.</div>';
+    menu.innerHTML = needle
+      ? `<div class="op-empty">No hay operaciones con ese texto.</div>
+         <button type="button" class="op-create" data-create="${escapeHtml(query.trim())}">+ Crear «${escapeHtml(query.trim())}» en el catálogo</button>`
+      : '<div class="op-empty">No hay operaciones registradas.</div>';
     return;
   }
 
@@ -492,7 +627,7 @@ function renderOperationOptions(query) {
   menu.innerHTML = `<div class="op-menu-head">${label}</div>` + shown.map((op, i) => `
     <button type="button" class="op-option${i === 0 ? ' active' : ''}" role="option"
       data-op="${escapeHtml(op.name)}" title="${escapeHtml(op.name)}">
-      <span>${escapeHtml(op.name)}</span>
+      <span>${escapeHtml(op.name)}${op.custom ? '<span class="badge-manual">Manual</span>' : ''}</span>
       <small>${escapeHtml(op.block || '')}</small>
     </button>`).join('');
   activeOptionIndex = 0;
@@ -557,7 +692,12 @@ function handleOperationKeydown(event) {
   } else if (event.key === 'Enter') {
     event.preventDefault();
     const option = options[activeOptionIndex];
-    if (option) selectOperation(option.dataset.op);
+    if (option) {
+      selectOperation(option.dataset.op);
+    } else if (event.target.value.trim()) {
+      const idx = Number(event.target.dataset.idx);
+      openNewOpDialog(event.target.value.trim(), null, Number.isInteger(idx) ? idx : null);
+    }
   } else if (event.key === 'Escape') {
     event.preventDefault();
     event.target.value = event.target.dataset.value || '';
@@ -845,14 +985,31 @@ function parseCatalogoDesdeExcel(file) {
       });
     });
 
-    // Las operaciones creadas manualmente se conservan al reimportar el Excel.
+    // Las operaciones creadas/editadas manualmente se conservan al reimportar.
     const previousCustom = state.catalog && Array.isArray(state.catalog.operations)
       ? state.catalog.operations.filter((op) => op && op.custom === true)
       : [];
-    const knownNames = new Set(operations.map((op) => normText(op.name)));
-    previousCustom.forEach((op) => {
-      if (!knownNames.has(normText(op.name))) operations.push(op);
+    const removedKeys = state.catalog && Array.isArray(state.catalog.removedOperationKeys)
+      ? state.catalog.removedOperationKeys.map(normText)
+      : [];
+    const removed = new Set(removedKeys);
+    const imported = operations.filter((op) =>
+      !removed.has(normText(op.name)) && !removed.has(normText(op.id)));
+    const customByKey = new Map(previousCustom.map((op) => [normText(op.name), op]));
+    const merged = [];
+    const seen = new Set();
+    imported.forEach((op) => {
+      const key = normText(op.name);
+      if (seen.has(key)) return;
+      merged.push(customByKey.has(key) ? customByKey.get(key) : op);
+      seen.add(key);
     });
+    previousCustom.forEach((op) => {
+      const key = normText(op.name);
+      if (!seen.has(key) && !removed.has(key)) { merged.push(op); seen.add(key); }
+    });
+    operations.length = 0;
+    operations.push(...merged);
 
     if (!operations.length) throw new Error('No se encontraron operaciones en "Base_operaciones".');
     if (!references.length) throw new Error('No se encontraron referencias en "BD Referencias".');
@@ -870,7 +1027,8 @@ function parseCatalogoDesdeExcel(file) {
 
     return {
       meta: { sourceFile: file.name, exportedAt: new Date().toISOString(), operationCount: operations.length, referenceCount: references.length },
-      parameters, operations, references, goldenCase
+      parameters, operations, references, goldenCase,
+      removedOperationKeys: [...new Set(removedKeys)]
     };
   });
 }
@@ -1219,10 +1377,22 @@ function bindEvents() {
   document.querySelectorAll('.tab').forEach((btn) => btn.addEventListener('click', () => switchTab(btn.dataset.tab)));
 
   $('btnAdd').addEventListener('click', () => { state.lines.push(newLine()); recalculateLocal(); });
-  $('btnNewCatalogOp').addEventListener('click', openNewOpDialog);
+  $('btnNewCatalogOp').addEventListener('click', () => openNewOpDialog());
+  $('btnManageOps').addEventListener('click', openManageOpsDialog);
   $('btnCloseNewOp').addEventListener('click', () => $('newOpDialog').close());
   $('btnCancelNewOp').addEventListener('click', () => $('newOpDialog').close());
   $('newOpForm').addEventListener('submit', createCatalogOperation);
+  $('btnCloseManageOps').addEventListener('click', () => $('manageOpsDialog').close());
+  $('btnCloseManageOps2').addEventListener('click', () => $('manageOpsDialog').close());
+  $('btnManageNewOp').addEventListener('click', () => openNewOpDialog());
+  $('manageOpsSearch').addEventListener('input', renderManagedOps);
+  $('manageOpsOnlyCustom').addEventListener('change', renderManagedOps);
+  $('manageOpsList').addEventListener('click', (event) => {
+    const editKey = event.target.dataset.editOp;
+    if (editKey) { openNewOpDialog(null, findCatalogOp(editKey)); return; }
+    const deleteKey = event.target.dataset.deleteOp;
+    if (deleteKey) deleteCatalogOperation(deleteKey);
+  });
   $('btnClear').addEventListener('click', () => {
     if (!confirm('¿Limpiar la cotización actual?')) return;
     state.lines = [newLine()];
@@ -1264,10 +1434,17 @@ function bindEvents() {
   });
 
   $('operationMenu').addEventListener('mousedown', (event) => {
+    if (event.target.closest('.op-create')) { event.preventDefault(); return; }
     const option = event.target.closest('.op-option');
     if (!option) return;
     event.preventDefault();
     selectOperation(option.dataset.op);
+  });
+  $('operationMenu').addEventListener('click', (event) => {
+    const create = event.target.closest('.op-create');
+    if (!create) return;
+    const idx = Number(activeComboInput && activeComboInput.dataset.idx);
+    openNewOpDialog(create.dataset.create, null, Number.isInteger(idx) ? idx : null);
   });
   $('operationMenu').addEventListener('mousemove', (event) => {
     const option = event.target.closest('.op-option');
